@@ -6,7 +6,7 @@ Upstream AWX releases have been paused since version 2.19.1 (July 2024). Belfry 
 
 > **Coming from AWX 24.6.1? [Read what changes](https://belfry-project.github.io/docs/changes-since-awx/)**: what you gain, what works differently, what is missing, and what to do before you move.
 
-> **Belfry 1.4.0 is released** ([release notes](https://github.com/belfry-project/belfry/releases/tag/1.4.0)), with login through Okta, Microsoft Entra ID, OpenID Connect and SAML, API tokens, and your old login settings and tokens kept when you migrate. Please read the [upgrade notes](https://belfry-project.github.io/docs/upgrade/#upgrade-140). [Install it](https://belfry-project.github.io/docs/install/), [upgrade](https://belfry-project.github.io/docs/upgrade/) or [migrate from AWX 24.6.1](https://belfry-project.github.io/docs/migrate/).
+> **Belfry 1.4.0 is released** ([release notes](https://github.com/belfry-project/belfry/releases/tag/1.4.0)), with security fixes, login through Okta, Microsoft Entra ID, OpenID Connect and SAML, API tokens, and your old login settings and tokens kept when you migrate. Please read the [upgrade notes](https://belfry-project.github.io/docs/upgrade/#upgrade-140). [Install it](https://belfry-project.github.io/docs/install/), [upgrade](https://belfry-project.github.io/docs/upgrade/) or [migrate from AWX 24.6.1](https://belfry-project.github.io/docs/migrate/).
 
 **[Documentation →](https://belfry-project.github.io/docs/)**: installing Belfry on Kubernetes, [migrating from AWX](https://belfry-project.github.io/docs/migrate/), backups, execution environments, and the [operator](https://belfry-project.github.io/docs/operator/) and [API](https://belfry-project.github.io/docs/belfry/) reference.
 
