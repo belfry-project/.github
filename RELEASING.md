@@ -99,6 +99,15 @@ This tags `main` again (so `1.0.0` may contain fixes after the last release cand
 - **A workflow needs to run again for an existing release** (for example after fixing the workflow on `main`): `gh workflow run release.yml -R belfry-project/<repo> --ref main -f version=<tag> -f dry_run=false`. It builds from the release tag, not from `main`. Then `tools/release.sh <version> --from <repo>` watches that run (the newest run of the release) and continues.
 - **GitHub did not start the release workflow:** `release.sh` starts it itself (see step 3). Do not start dry runs of a repository while it releases it: a manual run is matched by its version and `dry_run` input only once its first step has finished.
 
+## Security rebuilds
+
+The images are built once per release, so OS packages (AlmaLinux in belfry and belfry-ee, UBI in belfry-operator) that get security fixes after a release stay vulnerable in `:latest` until the next one. Two scheduled workflows keep them fresh:
+
+- The `:main` images are rebuilt even without a push: belfry `devel_images.yml` and belfry-operator `devel.yaml` weekly (Monday 02:23 and 02:53 UTC), belfry-ee `publish.yml` nightly. They build without the build cache, so `dnf`/`microdnf update` always installs the current packages.
+- [`image-security-check.yml`](.github/workflows/image-security-check.yml) in this repository scans `belfry`, `belfry-ee` and `belfry-operator` `:latest` with Trivy every Monday (04:41 UTC; run it by hand with `gh workflow run image-security-check.yml -R belfry-project/.github`). It counts the critical and high vulnerabilities that have a fixed version (linux/amd64) and keeps one issue labelled [`security-rebuild`](https://github.com/belfry-project/.github/issues?q=label%3Asecurity-rebuild) open with a table per image while any count is above zero; it closes the issue when all are zero.
+
+**When the `security-rebuild` issue opens, cut a patch release** (`tools/release.sh X.Y.Z`, after a dry run, as above): the release builds rebuild the images with the OS fixes. Check the table first: a package that is not an OS package (for example Go `stdlib` in the operator's base image, or a Python package) needs a dependency update on `main` before the release. The next weekly check (or a manual run) closes the issue once the new `:latest` images are clean.
+
 ## Release outputs
 
 For a version `V` (`1.0.0`, or `1.0.0-rc.1` for a release candidate; `P` is its PEP 440 form, `1.0.0rc1`):

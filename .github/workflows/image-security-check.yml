@@ -1,0 +1,89 @@
+---
+
+name: Check the released images for fixable vulnerabilities
+
+# Weekly Trivy scan of the released images (:latest). The images are only
+# rebuilt for a release, so OS packages (AlmaLinux/UBI) with security fixes
+# published after the release stay in them until the next one. This workflow
+# keeps one tracking issue labelled "security-rebuild" in this repository: it
+# opens or updates the issue while any image has critical or high
+# vulnerabilities with a fixed version, and closes it when none are left.
+# A patch release rebuilds the images with the fixes, see RELEASING.md.
+
+on:
+  schedule:
+    # Monday, after the weekly rebuilds of the :main images
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: image-security-check
+  cancel-in-progress: false
+
+env:
+  # renovate: datasource=github-releases depName=aquasecurity/trivy
+  TRIVY_VERSION: v0.76.2
+  IMAGES: >-
+    ghcr.io/belfry-project/belfry:latest
+    ghcr.io/belfry-project/belfry-ee:latest
+    ghcr.io/belfry-project/belfry-operator:latest
+  LABEL: security-rebuild
+
+jobs:
+  check:
+    if: github.repository == 'belfry-project/.github'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Trivy
+        run: |
+          curl -sSL "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz" \
+            | sudo tar xz -C /usr/local/bin trivy
+          trivy --version
+
+      - name: Scan the images
+        id: scan
+        run: |
+          report="${RUNNER_TEMP}/report.md"
+          # shellcheck disable=SC2086
+          python3 tools/image-security-check.py "${report}" ${IMAGES} >> "${GITHUB_OUTPUT}"
+          echo "report=${report}" >> "${GITHUB_OUTPUT}"
+          cat "${report}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Update the tracking issue
+        env:
+          TOTAL: ${{ steps.scan.outputs.total }}
+          REPORT: ${{ steps.scan.outputs.report }}
+        run: |
+          issue=$(gh issue list --label "${LABEL}" --state open --json number --jq '.[0].number // empty')
+          if [ "${TOTAL}" -eq 0 ]; then
+            if [ -n "${issue}" ]; then
+              gh issue edit "${issue}" --body-file "${REPORT}"
+              gh issue close "${issue}" --comment "The released images have no fixable critical or high vulnerabilities any more. Closing."
+            fi
+            echo "No fixable critical or high vulnerabilities."
+            exit 0
+          fi
+          title="Security rebuild: ${TOTAL} fixable critical/high vulnerabilities in the released images"
+          if [ -z "${issue}" ]; then
+            gh label create "${LABEL}" --color d93f0b --description "Released images need a rebuild for security fixes" 2>/dev/null || true
+            gh issue create --title "${title}" --label "${LABEL}" --body-file "${REPORT}"
+          else
+            old=$(gh issue view "${issue}" --json body --jq .body)
+            gh issue edit "${issue}" --title "${title}" --body-file "${REPORT}"
+            # Comment (and so notify) only when the table changed
+            if [ "$(grep '^| `' <<< "${old}")" != "$(grep '^| `' "${REPORT}")" ]; then
+              gh issue comment "${issue}" --body "The counts changed (${TOTAL} fixable critical/high in total); the description is updated."
+            fi
+          fi
