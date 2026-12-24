@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for tools/release.sh (run_stage, resume hints) and tools/rc-commits.sh
 # with a fake `gh`. Run: tools/tests/test_release.sh
+# shellcheck disable=SC2319 # check "..." $? deliberately reports the status of the test before it
 set -uo pipefail
 tests_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 tools=$(dirname "$tests_dir")
