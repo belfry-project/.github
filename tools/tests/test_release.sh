@@ -45,7 +45,7 @@ out=$(run_stage belfry-ee belfry 2>&1); rc=$?
 [ "$rc" -ne 0 ]; check "a failure returns non-zero" $?
 echo "$out" | grep -q 'tools/release.sh 1.3.3 --from belfry-ee'; check "tells how to resume with --from" $?
 echo "$out" | grep -q 'belfry was still running'; check "says the other workflow is not cancelled" $?
-! grep -q '^end belfry ' "$work/events"; check "the other repository is no longer watched" $?
+grep -q '^end belfry ' "$work/events"; check "the other repository is no longer watched" $((1 - $?))
 
 dry_run=true
 out=$(run_stage belfry-ee belfry 2>&1)
