@@ -8,6 +8,8 @@
   "dependencyDashboard": true,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
+    "groupName": "security updates",
+    "groupSlug": "security-updates",
     "labels": [
       "dependencies",
       "security"
