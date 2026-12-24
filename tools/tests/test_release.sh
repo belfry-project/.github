@@ -153,16 +153,14 @@ GH
 chmod +x "$work/pbin/gh"
 fx=$work/pfx; mkdir -p "$fx"
 poll() { rm -f "$fx/n"; printf '%s\n' "$@" > "$fx/script"; PATH="$work/pbin:$PATH" FX="$fx" poll_conclusion belfry-ee 7 2> "$work/poll.err"; }
-# shellcheck disable=SC2034
-CALL_TIMEOUT=1; WATCH_INTERVAL=0.1; PROGRESS_INTERVAL=1; RUN_TIMEOUT=30
+export CALL_TIMEOUT=1 WATCH_INTERVAL=0.1 PROGRESS_INTERVAL=1 RUN_TIMEOUT=30
 start=$SECONDS
 res=$(poll hang error running "done")
 [ "$res" = success ]; check "a call that never returns is cut off, errors retried, success reported" $?
 [ $((SECONDS - start)) -lt 10 ]; check "...within seconds, not hanging" $?
 res=$(poll running running running running running "done"); 
 [ "$res" = success ]; check "polls until completed" $?
-# shellcheck disable=SC2034
-RUN_TIMEOUT=2
+export RUN_TIMEOUT=2
 poll running running running running running running running running running running running running running running running running running running running running running running running running running > /dev/null; rc=$?
 [ "$rc" -eq 1 ]; check "gives up after RUN_TIMEOUT" $?
 grep -q 'run 7 is in_progress after' "$work/poll.err"; check "prints progress lines" $?
