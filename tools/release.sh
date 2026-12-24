@@ -319,6 +319,33 @@ cancel_duplicates() {
   done < <(release_runs "$repo" "$since")
 }
 
+# poll_conclusion <repo> <run>: wait until the run has completed and print its
+# conclusion. Our own loop instead of `gh run watch`, which once hung for hours
+# after the run had finished: every API call has a time limit, errors are
+# retried, the whole wait has a limit (RUN_TIMEOUT seconds, default 3 hours;
+# exit status 1 then) and a progress line is printed every PROGRESS_INTERVAL.
+RUN_TIMEOUT=${RUN_TIMEOUT:-10800}
+CALL_TIMEOUT=${CALL_TIMEOUT:-60}
+PROGRESS_INTERVAL=${PROGRESS_INTERVAL:-300}
+WATCH_INTERVAL=${WATCH_INTERVAL:-30}
+last_status=""
+poll_conclusion() {
+  local repo=$1 run=$2 out status conclusion start=$SECONDS next_progress=$PROGRESS_INTERVAL
+  while :; do
+    if out=$(timeout "$CALL_TIMEOUT" gh run view "$run" -R "${ORG}/${repo}" --json status,conclusion --jq '"\(.status) \(.conclusion)"' 2> /dev/null); then
+      read -r status conclusion <<< "$out"
+      last_status=$status
+      if [ "$status" = completed ]; then echo "$conclusion"; return 0; fi
+    fi
+    if [ $((SECONDS - start)) -ge "$RUN_TIMEOUT" ]; then return 1; fi
+    if [ $((SECONDS - start)) -ge "$next_progress" ]; then
+      echo "  ${repo}: run ${run} is ${last_status:-not readable (retrying)} after $(( (SECONDS - start) / 60 )) min" >&2
+      next_progress=$((next_progress + PROGRESS_INTERVAL))
+    fi
+    sleep "$WATCH_INTERVAL"
+  done
+}
+
 wait_for_run() {
   local repo=$1 since=$2 run="" conclusion deadline
   local dispatch=(gh workflow run release.yml -R "${ORG}/${repo}" --ref main -f version="$version" -f dry_run=false)
@@ -338,11 +365,7 @@ wait_for_run() {
   fi
   echo "Workflow run: https://github.com/${ORG}/${repo}/actions/runs/${run}"
   cancel_duplicates "$repo" "$since" "$run"
-  conclusion=$(gh run view "$run" -R "${ORG}/${repo}" --json status,conclusion --jq 'if .status == "completed" then .conclusion else "" end')
-  if [ -z "$conclusion" ]; then
-    gh run watch "$run" -R "${ORG}/${repo}" --interval 30 --exit-status > /dev/null || true
-    conclusion=$(gh run view "$run" -R "${ORG}/${repo}" --json conclusion --jq .conclusion)
-  fi
+  conclusion=$(poll_conclusion "$repo" "$run") || die "the release workflow run ${run} of ${repo} did not finish within ${RUN_TIMEOUT} s; it is still ${last_status:-unknown}. Check https://github.com/${ORG}/${repo}/actions/runs/${run}, then rerun with --from ${repo}"
   cancel_duplicates "$repo" "$since" "$run" finished
   if [ "$conclusion" != success ]; then
     gh run view "$run" -R "${ORG}/${repo}" | tail -25

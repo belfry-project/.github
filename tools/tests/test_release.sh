@@ -136,6 +136,37 @@ for repo in belfry-ee belfry belfry-operator helm-charts; do echo '{"isPrereleas
 run_rc
 grep -qx 'rc_tag=1.3.3-rc.1' "$work/out"; check "falls back to an older matching rc" $?
 
+
+# ---- poll_conclusion: a call that never returns, errors, progress, limit ----------
+mkdir -p "$work/pbin"
+cat > "$work/pbin/gh" <<'GH'
+#!/usr/bin/env bash
+n=$(cat "$FX/n" 2> /dev/null || echo 0); echo $((n + 1)) > "$FX/n"
+case $(sed -n "$((n + 1))p" "$FX/script") in
+  hang) sleep 60 ;;
+  error) echo "network error" >&2; exit 1 ;;
+  running) echo "in_progress " ;;
+  done) echo "completed success" ;;
+  *) echo "in_progress " ;;
+esac
+GH
+chmod +x "$work/pbin/gh"
+fx=$work/pfx; mkdir -p "$fx"
+poll() { rm -f "$fx/n"; printf '%s\n' "$@" > "$fx/script"; PATH="$work/pbin:$PATH" FX="$fx" poll_conclusion belfry-ee 7 2> "$work/poll.err"; }
+# shellcheck disable=SC2034
+CALL_TIMEOUT=1; WATCH_INTERVAL=0.1; PROGRESS_INTERVAL=1; RUN_TIMEOUT=30
+start=$SECONDS
+res=$(poll hang error running "done")
+[ "$res" = success ]; check "a call that never returns is cut off, errors retried, success reported" $?
+[ $((SECONDS - start)) -lt 10 ]; check "...within seconds, not hanging" $?
+res=$(poll running running running running running "done"); 
+[ "$res" = success ]; check "polls until completed" $?
+# shellcheck disable=SC2034
+RUN_TIMEOUT=2
+poll running running running running running running running running running running running running running running running running running running running running running running running running running > /dev/null; rc=$?
+[ "$rc" -eq 1 ]; check "gives up after RUN_TIMEOUT" $?
+grep -q 'run 7 is in_progress after' "$work/poll.err"; check "prints progress lines" $?
+
 # ---- sbom_diff.py ----------------------------------------------------------------
 python3 -I "$tests_dir/test_sbom_diff.py" > "$work/py.out" 2>&1; check "sbom_diff unit tests" $?
 [ -s "$work/py.out" ] && tail -3 "$work/py.out"
