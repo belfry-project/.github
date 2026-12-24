@@ -69,6 +69,7 @@ Prerequisites: `gh` logged in with permission to create releases in all four rep
 
 4. Review the release notes (generated from pull request labels, see `.github/release.yml` in each repository; the image section is added by the workflow) and edit them if needed.
 5. Add an entry for the release to `changes.yml` in belfry-project.github.io if users need to know about something specific.
+6. Update the page [What changes compared with AWX 24.6.1](https://belfry-project.github.io/docs/changes-since-awx/) (`docs/changes-since-awx.md` and `extra.status` in `mkdocs.yml` in belfry-project.github.io). Change "Coming in <version>" to "Available since <version>" for what the release contains, add the version to `extra.released_versions`, and check new differences from AWX 24.6.1. The site build fails while a label still says "Coming in" for a released version.
 
 `tools/release.sh --verify <version>` repeats the checks for an existing release.
 
