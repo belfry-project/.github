@@ -1,0 +1,26 @@
+---
+name: Test the release tools
+
+on:
+  pull_request:
+    paths:
+      - 'tools/**'
+      - 'actions/rc-*/**'
+      - '.github/workflows/tools-test.yml'
+
+concurrency:
+  group: tools-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S warning tools/*.sh tools/tests/*.sh
+      - name: Tests with a fake gh
+        run: tools/tests/test_release.sh

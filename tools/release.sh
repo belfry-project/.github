@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Release Belfry: create the GitHub releases of belfry-ee, belfry,
-# belfry-operator and helm-charts in this order, wait for each release
-# workflow, and verify what it published. See RELEASING.md.
+# belfry-operator and helm-charts, wait for each release workflow, and verify
+# what it published. See RELEASING.md.
+#
+# belfry-ee and belfry are released at the same time (the belfry release does
+# not need the belfry-ee image of its version); belfry-operator follows when
+# both have succeeded and been verified, and helm-charts last.
 #
 #   tools/release.sh 1.0.0-rc.1          release candidate (pre-release, no :latest)
 #   tools/release.sh 1.0.0               final release (also :latest)
@@ -12,10 +16,13 @@
 # Options:
 #   --yes            do not ask for confirmation
 #   --from <repo>    start at this repository (after fixing a failed step);
-#                    earlier repositories are only verified
+#                    repositories before it are only verified; belfry-ee and
+#                    belfry are one step: with --from belfry-ee both are
+#                    released, with --from belfry only belfry (belfry-ee is
+#                    verified)
 #
 # Rerunning the script is safe: an existing release is not created again, a
-# finished workflow run is not waited for again.
+# finished workflow run is not waited for again, a run in progress is watched.
 #
 # Needs: gh (logged in, with access to create releases in belfry-project),
 # curl, jq. Optional: docker (checks the version reported inside the images),
@@ -34,44 +41,58 @@ verify_only=false
 assume_yes=false
 from=""
 version=""
+tag=""
+prerelease=false
+py_version=""
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
-
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --dry-run) dry_run=true ;;
-    --verify) verify_only=true ;;
-    --yes|-y) assume_yes=true ;;
-    --from) from="$2"; shift ;;
-    -h|--help) usage ;;
-    -*) echo "Unknown option $1" >&2; usage 1 ;;
-    *) version="$1" ;;
-  esac
-  shift
-done
+usage() { sed -n '2,/^$/{/^#/p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 ok() { printf '  \033[32mok\033[0m  %s\n' "$*"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; failures=$((failures + 1)); }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 failures=0
-state_dir=$(mktemp -d)
-trap 'rm -rf "$state_dir"' EXIT
+state_dir=""
 
-if $dry_run; then
-  version=${version:-0.0.0-rc.0}
-  tag=release-test
-else
-  [ -n "$version" ] || usage 1
-  tag=$version
-fi
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] \
-  || die "the version must be X.Y.Z or X.Y.Z-rc.N without a v prefix, got: $version"
-if [[ "$version" == *-rc.* ]]; then prerelease=true; else prerelease=false; fi
-py_version=${version/-rc./rc}
+# init <arguments>: read the options, check the prerequisites
+init() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry_run=true ;;
+      --verify) verify_only=true ;;
+      --yes|-y) assume_yes=true ;;
+      --from) from="${2:-}"; shift ;;
+      -h|--help) usage ;;
+      -*) echo "Unknown option $1" >&2; usage 1 ;;
+      *) version="$1" ;;
+    esac
+    shift
+  done
 
-for cmd in gh curl jq; do command -v "$cmd" > /dev/null || die "$cmd is required"; done
-gh auth status > /dev/null 2>&1 || die "gh is not logged in"
+  state_dir=$(mktemp -d)
+  trap 'rm -rf "$state_dir"' EXIT
+
+  if $dry_run; then
+    version=${version:-0.0.0-rc.0}
+    tag=release-test
+  else
+    [ -n "$version" ] || usage 1
+    tag=$version
+  fi
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] \
+    || die "the version must be X.Y.Z or X.Y.Z-rc.N without a v prefix, got: $version"
+  if [[ "$version" == *-rc.* ]]; then prerelease=true; else prerelease=false; fi
+  py_version=${version/-rc./rc}
+  if [ -n "$from" ]; then
+    local known=false repo
+    for repo in "${REPOS[@]}"; do [ "$repo" = "$from" ] && known=true; done
+    $known || die "--from takes one of: ${REPOS[*]}"
+  fi
+
+  for cmd in gh curl jq; do command -v "$cmd" > /dev/null || die "$cmd is required"; done
+  gh auth status > /dev/null 2>&1 || die "gh is not logged in"
+}
 
 # --- registry helpers (anonymous pulls of the public ghcr.io images) -------
 
@@ -330,43 +351,23 @@ wait_for_run() {
   ok "release workflow of ${repo} succeeded"
 }
 
-# --- main ---------------------------------------------------------------------
+# --- release steps -------------------------------------------------------------
 
-if $verify_only; then
-  for repo in "${REPOS[@]}"; do verify_repo "$repo"; done
-  [ "$failures" -eq 0 ] && { log "All checks passed"; exit 0; } || die "${failures} check(s) failed"
-fi
+# Repositories released at the same time, in order. belfry does not need the
+# belfry-ee image of its version (its image only names it, and nothing in its
+# release workflow pulls it), so the two run in parallel. The operator deploys
+# both images and runs its tests against them, and the chart installs the
+# operator image.
+STAGES=("belfry-ee belfry" "belfry-operator" "helm-charts")
+POLL_INTERVAL=${POLL_INTERVAL:-2}
 
-started=false
-[ -z "$from" ] && started=true
-declare -A targets
+declare -A targets=()
 
-log "Preflight"
-for repo in "${REPOS[@]}"; do
-  sha=$(gh api "repos/${ORG}/${repo}/commits/main" --jq .sha)
-  targets[$repo]=$sha
-  status=$(gh api "repos/${ORG}/${repo}/commits/${sha}/check-runs?per_page=100" \
-    --jq '[.check_runs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .name] | join(", ")')
-  existing=$($dry_run || gh release view "$version" -R "${ORG}/${repo}" --json tagName --jq .tagName 2> /dev/null || true)
-  printf '  %-16s main %s%s%s\n' "$repo" "${sha:0:12}" \
-    "${status:+  failed checks: $status}" "${existing:+  (release ${existing} exists)}"
-done
-if $dry_run; then
-  echo "Dry run of version ${version}: runs each release workflow on main with dry_run=true; publishes only :release-test, no releases."
-else
-  echo "Release ${version} ($($prerelease && echo 'release candidate: pre-release, no :latest' || echo 'final release: also :latest'))."
-fi
-if ! $assume_yes; then
-  read -r -p "Continue? [y/N] " answer
-  [ "$answer" = y ] || [ "$answer" = Y ] || exit 1
-fi
-
-for repo in "${REPOS[@]}"; do
-  [ "$repo" = "$from" ] && started=true
-  if ! $started; then
-    verify_repo "$repo"
-    continue
-  fi
+# release_repo <repo>: start the release of one repository (or its dry run),
+# wait for its workflow and verify the result; exits non-zero on any failure.
+# Runs in a subshell of run_stage.
+release_repo() {
+  local repo=$1 since existing args started_at=$SECONDS
   log "${repo}"
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if $dry_run; then
@@ -376,7 +377,7 @@ for repo in "${REPOS[@]}"; do
   else
     # gh release create reuses an existing tag and ignores --target, so a tag
     # left over from the imported upstream history would release old code.
-    if existing=$(gh api "repos/${ORG}/${repo}/commits/refs/tags/${version}" --jq .sha 2>/dev/null) \
+    if existing=$(gh api "repos/${ORG}/${repo}/commits/refs/tags/${version}" --jq .sha 2> /dev/null) \
         && [ "$existing" != "${targets[$repo]}" ]; then
       die "tag ${version} already exists in ${repo} at ${existing:0:10}, not at main ${targets[$repo]:0:10}; rename or remove it first"
     fi
@@ -389,13 +390,176 @@ for repo in "${REPOS[@]}"; do
   $dry_run || since=$(gh release view "$version" -R "${ORG}/${repo}" --json publishedAt --jq .publishedAt)
   wait_for_run "$repo" "$since"
   verify_repo "$repo"
-  [ "$failures" -eq 0 ] || die "${failures} check(s) failed for ${repo}; fix them and rerun with --from ${repo}"
-done
+  [ "$failures" -eq 0 ] || die "${failures} check(s) failed for ${repo}"
+  echo "${repo} done in $(( (SECONDS - started_at) / 60 )) min"
+}
 
-log "Done"
-if $dry_run; then
-  echo "All release workflows passed their dry run."
-else
-  echo "Belfry ${version} is released:"
-  for repo in "${REPOS[@]}"; do echo "  https://github.com/${ORG}/${repo}/releases/tag/${version}"; done
-fi
+prefix_lines() {
+  local line
+  while IFS= read -r line; do printf '%s %s\n' "$1" "$line"; done
+}
+
+# resume_command <repo>: how to continue at <repo> after fixing a failure
+resume_command() {
+  if $dry_run; then echo "tools/release.sh --dry-run --from $1"; else echo "tools/release.sh ${version} --from $1"; fi
+}
+
+# run_stage <repo>...: release the repositories at the same time, each line of
+# output prefixed with its repository. When one fails the others are no longer
+# watched (their workflows keep running, nothing is cancelled) and the
+# function returns 1 after saying how to continue.
+run_stage() {
+  local repos=("$@") repo pid rc remaining=$# failed="" prefix_width=0
+  local -A pids=()
+  for repo in "${repos[@]}"; do [ ${#repo} -le "$prefix_width" ] || prefix_width=${#repo}; done
+  for repo in "${repos[@]}"; do
+    if [ ${#repos[@]} -gt 1 ]; then
+      ( release_repo "$repo" ) > >(prefix_lines "$(printf '[%-*s]' "$prefix_width" "$repo")") 2>&1 &
+    else
+      ( release_repo "$repo" ) &
+    fi
+    pids[$repo]=$!
+  done
+  while [ "$remaining" -gt 0 ] && [ -z "$failed" ]; do
+    for repo in "${repos[@]}"; do
+      pid=${pids[$repo]:-}
+      [ -n "$pid" ] || continue
+      if ! kill -0 "$pid" 2> /dev/null; then
+        rc=0
+        wait "$pid" || rc=$?
+        unset "pids[$repo]"
+        remaining=$((remaining - 1))
+        if [ "$rc" -ne 0 ]; then failed=$repo; break; fi
+      fi
+    done
+    if [ "$remaining" -gt 0 ] && [ -z "$failed" ]; then sleep "$POLL_INTERVAL"; fi
+  done
+  sleep 0.3 # let the prefixed output of the finished repositories flush
+  if [ -n "$failed" ]; then
+    local other
+    for other in "${!pids[@]}"; do
+      pkill -TERM -P "${pids[$other]}" 2> /dev/null || true
+      kill "${pids[$other]}" 2> /dev/null || true
+      printf '\033[33m%s was still running: its release workflow is not cancelled; the next run picks it up.\033[0m\n' "$other" >&2
+    done
+    printf '\n\033[31m%s failed.\033[0m Fix it (see the messages above), then continue with:\n  %s\n' \
+      "$failed" "$(resume_command "${repos[0]}")" >&2
+    return 1
+  fi
+}
+
+# Whether the operator tests of a final release can be skipped is decided by
+# the operator's release workflow (tools/rc-commits.sh and tools/rc-sbom.sh);
+# this only shows the first part of the decision in advance.
+rc_preview() {
+  local repo args=()
+  for repo in "${REPOS[@]}"; do
+    # tags that do not exist yet are compared at the commit that will be tagged
+    gh api "repos/${ORG}/${repo}/commits/refs/tags/${version}" > /dev/null 2>&1 || args+=(--sha "${repo}=${targets[$repo]}")
+  done
+  : > "${state_dir}/rc.out"
+  log "Release candidate check"
+  GITHUB_OUTPUT="${state_dir}/rc.out" GITHUB_STEP_SUMMARY="" "${here}/rc-commits.sh" "$version" "${args[@]}"
+  rc_equivalent=$(sed -n 's/^equivalent=//p' "${state_dir}/rc.out")
+  rc_tag=$(sed -n 's/^rc_tag=//p' "${state_dir}/rc.out")
+  if [ "$rc_equivalent" = true ]; then
+    echo "The release workflow of belfry-operator repeats this check. If the packages in the three images are also the same as in ${rc_tag}"
+    echo "(except for the version), it skips molecule and the upgrade test; builds, attestations, SBOMs, scans and checks always run."
+  else
+    echo "All tests of the belfry-operator release workflow will run."
+  fi
+}
+
+# tag_chart_early: the operator release workflow checks the commits of all
+# four repositories, so the tag of helm-charts must exist before the operator
+# is released. Only needed (and only done) when a release candidate matches.
+tag_chart_early() {
+  local existing
+  if existing=$(gh api "repos/${ORG}/helm-charts/commits/refs/tags/${version}" --jq .sha 2> /dev/null); then
+    [ "$existing" = "${targets[helm-charts]}" ] \
+      || die "tag ${version} already exists in helm-charts at ${existing:0:10}, not at main ${targets[helm-charts]:0:10}; rename or remove it first"
+    return
+  fi
+  echo "Tagging helm-charts ${version} at ${targets[helm-charts]:0:12} now (the release itself follows after belfry-operator), so that the operator workflow can compare all four commits."
+  gh api -X POST "repos/${ORG}/helm-charts/git/refs" -f ref="refs/tags/${version}" -f sha="${targets[helm-charts]}" > /dev/null
+}
+
+# --- main ---------------------------------------------------------------------
+
+main() {
+  init "$@"
+
+  if $verify_only; then
+    local repo
+    for repo in "${REPOS[@]}"; do verify_repo "$repo"; done
+    if [ "$failures" -eq 0 ]; then log "All checks passed"; exit 0; fi
+    die "${failures} check(s) failed"
+  fi
+
+  local started=false repo sha status existing answer stage todo=() stage_repos before
+  [ -z "$from" ] && started=true
+  rc_equivalent=""
+  rc_tag=""
+
+  log "Preflight"
+  for repo in "${REPOS[@]}"; do
+    sha=$(gh api "repos/${ORG}/${repo}/commits/main" --jq .sha)
+    targets[$repo]=$sha
+    status=$(gh api "repos/${ORG}/${repo}/commits/${sha}/check-runs?per_page=100" \
+      --jq '[.check_runs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .name] | join(", ")')
+    existing=$($dry_run || gh release view "$version" -R "${ORG}/${repo}" --json tagName --jq .tagName 2> /dev/null || true)
+    printf '  %-16s main %s%s%s\n' "$repo" "${sha:0:12}" \
+      "${status:+  failed checks: $status}" "${existing:+  (release ${existing} exists)}"
+  done
+  if $dry_run; then
+    echo "Dry run of version ${version}: runs each release workflow on main with dry_run=true; publishes only :release-test, no releases."
+    echo "Order: belfry-ee and belfry at the same time, then belfry-operator, then helm-charts."
+  else
+    echo "Release ${version} ($($prerelease && echo 'release candidate: pre-release, no :latest' || echo 'final release: also :latest'))."
+    echo "Order: belfry-ee and belfry at the same time, then belfry-operator, then helm-charts."
+    $prerelease || rc_preview
+  fi
+  if ! $assume_yes; then
+    read -r -p "Continue? [y/N] " answer
+    [ "$answer" = y ] || [ "$answer" = Y ] || exit 1
+  fi
+
+  for stage in "${STAGES[@]}"; do
+    read -ra stage_repos <<< "$stage"
+    todo=()
+    for repo in "${stage_repos[@]}"; do
+      [ "$repo" = "$from" ] && started=true
+      if $started; then
+        todo+=("$repo")
+      else
+        before=$failures
+        verify_repo "$repo"
+        [ "$failures" -eq "$before" ] || die "${repo} is not released correctly; fix it and rerun with: $(resume_command "$repo")"
+      fi
+    done
+    [ ${#todo[@]} -gt 0 ] || continue
+    if [ "${stage_repos[0]}" = belfry-operator ] && ! $dry_run && [ "$rc_equivalent" = true ]; then
+      tag_chart_early
+    fi
+    run_stage "${todo[@]}" || exit 1
+  done
+
+  log "Done"
+  if $dry_run; then
+    echo "All release workflows passed their dry run."
+  else
+    echo "Belfry ${version} is released:"
+    for repo in "${REPOS[@]}"; do echo "  https://github.com/${ORG}/${repo}/releases/tag/${version}"; done
+    echo "Operator tests: $(operator_tests_note)"
+  fi
+}
+
+# operator_tests_note: which tests ran, from the section the operator workflow adds to the release notes
+operator_tests_note() {
+  local note
+  note=$(gh release view "$version" -R "${ORG}/belfry-operator" --json body --jq .body 2> /dev/null \
+    | sed -n '/<!-- belfry-release:tests -->/,/<!-- \/belfry-release:tests -->/p' | grep -v -e '^<!--' -e '^## ' -e '^$' | tr '\n' ' ') || note=""
+  echo "${note:-not reported in the release notes}"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

@@ -1,0 +1,40 @@
+---
+name: Compare the packages with the release candidate
+description: >-
+  Compares the packages (SPDX SBOMs) of the images of a final release with
+  those of its release candidate, for belfry-ee, belfry and belfry-operator.
+  skip_tests is true only if they are the same except for the version.
+  Prints the differences and adds them to the job summary; never fails the job
+  because of a difference. See tools/rc-sbom.sh and RELEASING.md in
+  belfry-project/.github.
+
+inputs:
+  version:
+    description: 'The final release version, X.Y.Z'
+    required: true
+  rc_tag:
+    description: 'The release candidate, X.Y.Z-rc.N'
+    required: true
+  operator_sbom:
+    description: 'SPDX SBOM file of the final belfry-operator image'
+    required: true
+  token:
+    description: 'Token to read the releases (public: the workflow token is enough)'
+    default: ${{ github.token }}
+
+outputs:
+  skip_tests:
+    description: 'true if the tests of the release candidate apply'
+    value: ${{ steps.compare.outputs.skip_tests }}
+
+runs:
+  using: composite
+  steps:
+    - id: compare
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+        RC_TAG: ${{ inputs.rc_tag }}
+        OPERATOR_SBOM: ${{ inputs.operator_sbom }}
+      run: ${{ github.action_path }}/../../tools/rc-sbom.sh "${VERSION}" "${RC_TAG}" "${OPERATOR_SBOM}"
