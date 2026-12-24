@@ -1,0 +1,35 @@
+---
+name: npm audit diff
+description: >-
+  Fail when package-lock.json of a pull request has high or critical npm audit
+  advisories (advisory + package) that the base branch does not have.
+  Accepted advisories go in .npm-audit-allow.yaml, each with a statement
+  (reason) and an expired_at date; an expired entry fails the check.
+
+inputs:
+  base:
+    description: 'Commit to compare with (default: the pull request base)'
+    default: ${{ github.event.pull_request.base.sha }}
+  allowfile:
+    description: 'Allow list (optional file)'
+    default: .npm-audit-allow.yaml
+
+runs:
+  using: composite
+  steps:
+    - name: Compare high and critical npm audit advisories with the base
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        ALLOWFILE: ${{ inputs.allowfile }}
+      run: |
+        python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
+        base_dir="${RUNNER_TEMP}/npm-audit-base"
+        mkdir -p "${base_dir}"
+        git fetch --quiet --depth 1 origin "${BASE}"
+        git show "${BASE}:package.json" > "${base_dir}/package.json"
+        git show "${BASE}:package-lock.json" > "${base_dir}/package-lock.json"
+        # npm audit exits 1 when it finds anything; the script decides
+        npm audit --package-lock-only --json > "${RUNNER_TEMP}/audit-pr.json" || true
+        (cd "${base_dir}" && npm audit --package-lock-only --json > "${RUNNER_TEMP}/audit-base.json" || true)
+        python3 "${GITHUB_ACTION_PATH}/npm_audit_diff.py" "${RUNNER_TEMP}/audit-pr.json" "${RUNNER_TEMP}/audit-base.json"

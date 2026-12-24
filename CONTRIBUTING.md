@@ -30,6 +30,19 @@ The [contributing guide](https://belfry-project.github.io/docs/contributing/) on
 
 All checks run on GitHub Actions and must pass before a pull request is merged. Run the fast checks locally first; in belfry that is `ruff check` and `ruff format --check` (configured in `pyproject.toml`). The [website](https://belfry-project.github.io/docs/contributing/#ci) lists what runs in each repository.
 
+### No new vulnerabilities
+
+In belfry, belfry-ee and belfry-operator a pull request check builds the image and scans it with Trivy (the shared action [`actions/image-cve-diff`](actions/image-cve-diff/action.yml)). It **fails when the image has a critical or high vulnerability (CVE id + package) that the same image's `:main` does not have**, and lists the new and the removed findings in the job summary. Fix a new finding by updating the package or the base image. If it cannot be fixed now and is accepted, add it to the repository's `.trivyignore.yaml` with a reason and a review date:
+
+```yaml
+vulnerabilities:
+  - id: CVE-2025-47273
+    statement: setuptools vendored by pip; not used at runtime
+    expired_at: 2027-03-31
+```
+
+Every entry needs `statement` and `expired_at`; the check fails on an entry without them or one that has expired (review it, then remove it or set a new date). belfry-ui has a similar check for `npm audit` (high and critical advisories compared with `main`).
+
 ## Upstream projects
 
 Belfry is based on [ansible/awx](https://github.com/ansible/awx), [ansible/awx-operator](https://github.com/ansible/awx-operator), [ansible/awx-ee](https://github.com/ansible/awx-ee), [ansible/ansible-ui](https://github.com/ansible/ansible-ui) and [ansible-community/awx-operator-helm](https://github.com/ansible-community/awx-operator-helm). Belfry does not open issues or pull requests in those projects on its own behalf; if you want a fix upstream too, contribute it there yourself, under their rules. How upstream changes are merged into Belfry, and the weekly check that lists them, is described in [SYNCING.md](SYNCING.md).
