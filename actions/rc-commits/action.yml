@@ -1,0 +1,36 @@
+---
+name: Release candidate at the same commits
+description: >-
+  For a final release X.Y.Z, finds a release candidate X.Y.Z-rc.N that was
+  released and tested at exactly the same commits in belfry-ee, belfry,
+  belfry-operator and helm-charts (all four tags point to the same commits and
+  the release workflows of the candidate succeeded). Prints what it found and
+  adds it to the job summary. It never fails the job: if anything
+  is unclear the answer is "not equivalent" and all tests run. See
+  tools/rc-commits.sh and RELEASING.md in belfry-project/.github.
+
+inputs:
+  version:
+    description: 'The final release version, X.Y.Z'
+    required: true
+  token:
+    description: 'Token to read the four repositories (public: the workflow token is enough)'
+    default: ${{ github.token }}
+
+outputs:
+  equivalent:
+    description: 'true if such a release candidate exists'
+    value: ${{ steps.check.outputs.equivalent }}
+  rc_tag:
+    description: 'The release candidate tag, e.g. 1.3.3-rc.2 (empty if not equivalent)'
+    value: ${{ steps.check.outputs.rc_tag }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+      run: ${{ github.action_path }}/../../tools/rc-commits.sh "${VERSION}"
