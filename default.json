@@ -72,7 +72,7 @@
       "groupName": "Base OS images"
     },
     {
-      "description": "The Trivy version appears in several workflows and actions; update them in one pull request. The download is verified by 'gh release verify-asset', so no checksum has to change with it",
+      "description": "The Trivy version appears in several workflows and actions; update them, with the checksums, in one pull request",
       "matchDepNames": [
         "aquasecurity/trivy"
       ],
@@ -100,6 +100,18 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s*[A-Za-z0-9_]+: [\"']?(?<currentValue>[^\"'\\s:]+)[\"']?\\n",
         "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n\\s*image: [\"']?[^\"'\\s]+?:(?<currentValue>[^\"'\\s@:]+)[\"']?\\n"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Version and SHA-256 of a release file, annotated with '# renovate-attachment: depName=owner/repo' on the line above the version",
+      "managerFilePatterns": [
+        "/\\.ya?ml$/"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "matchStrings": [
+        "# renovate-attachment: depName=(?<depName>\\S+)\\n\\s*[A-Za-z0-9_]+: (?<currentValue>v[^\\s]+)\\n\\s*[A-Za-z0-9_]+: (?<currentDigest>[a-f0-9]{64})\\n",
+        "# renovate-attachment: depName=(?<depName>\\S+)\\n\\s*default: (?<currentValue>v[^\\s]+)\\n\\s*[a-z0-9-]+:\\n\\s*description: [^\\n]+\\n\\s*default: (?<currentDigest>[a-f0-9]{64})\\n"
       ]
     }
   ]
