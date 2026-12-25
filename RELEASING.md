@@ -27,8 +27,8 @@ All image builds run natively on `ubuntu-latest` (amd64) and `ubuntu-24.04-arm` 
 | --- | --- | --- |
 | belfry-ee | EE image, labelled with the version | SBOM, Trivy scan |
 | belfry | Image built with `SETUPTOOLS_SCM_PRETEND_VERSION=<PEP 440 version>`; checks that `awx.__version__` in the image is exactly that version. Builds the collection with namespace `awx` and awxkit | SBOM, Trivy scan, `awx-awx-<version>.tar.gz`, `awxkit-<pep440>.tar.gz`, `awxkit-<pep440>-py3-none-any.whl`, `SHA256SUMS` (the packages have provenance attestations) |
-| belfry-operator | Checks that `belfry:<version>` and `belfry-ee:<version>` exist; image built with `DEFAULT_AWX_VERSION` and `OPERATOR_VERSION` = version and checked; runs molecule (kind) and the AWX 24.6.1 upgrade test against the release images, starting as soon as the image is built (not after it is published) | SBOM, Trivy scan, `belfry-operator.yaml` (CRDs, RBAC and the operator in namespace `awx`, image pinned), `belfry-operator.yaml.sha256` |
-| helm-charts | Checks that `belfry-operator:<version>` exists; generates the chart from belfry-operator at the tag, lints and installs it into kind | `belfry-operator-<version>.tgz`, added to the Helm repository index on `gh-pages` with chart-releaser |
+| belfry-operator | Checks that `belfry:<version>` and `belfry-ee:<version>` exist; image built with `DEFAULT_AWX_VERSION` and `OPERATOR_VERSION` = version and checked; runs molecule (kind) and the AWX 24.6.1 upgrade test against the release images, starting as soon as the image is built (not after it is published) | SBOM, Trivy scan, `belfry-operator.yaml` (CRDs, RBAC and the operator in namespace `awx`, image pinned), `belfry-operator.yaml.sha256` (the manifest has a provenance attestation) |
+| helm-charts | Checks that `belfry-operator:<version>` exists; generates the chart from belfry-operator at the tag, lints and installs it into kind | `belfry-operator-<version>.tgz`, added to the Helm repository index on `gh-pages` with chart-releaser (the chart has a provenance attestation) |
 
 ## Tests of a final release
 
@@ -141,3 +141,14 @@ For a version `V` (`1.0.0`, or `1.0.0-rc.1` for a release candidate; `P` is its 
   `gh attestation verify oci://ghcr.io/belfry-project/belfry:V --repo belfry-project/belfry --signer-repo belfry-project/.github --source-ref refs/tags/V`
   (add `--predicate-type https://spdx.dev/Document/v2.3` for the SBOM; for the others use `--repo belfry-project/belfry-ee` or `belfry-project/belfry-operator`)
 - Verify a package: `gh attestation verify awx-awx-V.tar.gz --repo belfry-project/belfry`
+- Verify the install manifest and the chart (releases after 1.4.0; `tools/release.sh` checks both):
+  `gh attestation verify belfry-operator.yaml --repo belfry-project/belfry-operator --source-ref refs/tags/V` and
+  `gh attestation verify belfry-operator-V.tgz --repo belfry-project/helm-charts --source-ref refs/tags/V`
+
+## What the workflows trust
+
+- Third-party actions are pinned to a full commit SHA with the version in a comment (`uses: owner/action@<sha> # v1.2.3`); Renovate keeps SHA and comment current in its weekly "GitHub Actions" pull request. Never replace a SHA by a tag.
+- Trivy is installed from its GitHub release, which is immutable: `gh release verify-asset` checks the download against GitHub's signed record of the release, so raising `TRIVY_VERSION` needs no checksum.
+- The execution environment pins the awxkit wheel and the `awx.awx` collection of the previous Belfry release with their SHA-256 (`tools/pin-belfry-release.sh <version>` in belfry-ee verifies the attestation and writes both).
+- The release workflows call `belfry-project/.github/.github/workflows/release-image.yml@main` and the actions in this repository at `@main` on purpose: a fix takes effect in all repositories at once, and the workflows of belfry, belfry-ee and belfry-operator do not need a second pull request after each change here. The price is that whoever can change `main` of this repository changes what every release builds and signs; keep `main` of this repository protected with a branch rule. Pinning them to a commit would need a pull request in every calling repository after every change here (Renovate can open them, the preset has a rule that turns that off), and a rerun of a release after fixing a workflow here would first need those pull requests merged.
+- `release-image.yml` refuses to publish a release from any ref except the tag of the release (release event) or `main` (when `release.sh` starts the run itself). Branch builds (`devel_images.yml`, `publish.yml`) publish only `main`, `feature_*` and `branch-<name>` tags, never a version or `latest`.

@@ -172,6 +172,21 @@ verify_assets() {
   if [ ${#missing[@]} -eq 0 ]; then ok "${repo} release ${version} has: $*"; else fail "${repo} release ${version} is missing: ${missing[*]}"; fi
 }
 
+# verify_attested_asset <repo> <asset>: download an asset of the release and
+# check its build provenance attestation (made by the release workflow of the
+# repository itself, from the tag of this release)
+verify_attested_asset() {
+  local repo=$1 asset=$2 tmp
+  tmp=$(mktemp -d)
+  if gh release download "$version" -R "${ORG}/${repo}" -p "$asset" -D "$tmp" > /dev/null 2>&1 \
+    && gh attestation verify "${tmp}/${asset}" --repo "${ORG}/${repo}" --source-ref "refs/tags/${version}" > /dev/null 2>&1; then
+    ok "${repo} release ${version}: ${asset} has a valid build provenance attestation"
+  else
+    fail "${repo} release ${version}: ${asset} has no valid attestation (gh attestation verify ${asset} --repo ${ORG}/${repo} --source-ref refs/tags/${version})"
+  fi
+  rm -rf "$tmp"
+}
+
 verify_release() {
   local repo=$1 json
   json=$(gh release view "$version" -R "${ORG}/${repo}" --json isPrerelease,isDraft,url) || { fail "no release ${version} in ${repo}"; return; }
@@ -224,9 +239,11 @@ verify_repo() {
     belfry-operator)
       verify_image "$repo" belfry-operator
       $dry_run || verify_assets "$repo" "belfry-operator-${version}.spdx.json" "belfry-operator-${version}-trivy.json" \
-        belfry-operator.yaml belfry-operator.yaml.sha256 ;;
+        belfry-operator.yaml belfry-operator.yaml.sha256
+      $dry_run || verify_attested_asset "$repo" belfry-operator.yaml ;;
     helm-charts)
       $dry_run || verify_assets "$repo" "${CHART}-${version}.tgz"
+      $dry_run || verify_attested_asset "$repo" "${CHART}-${version}.tgz"
       verify_chart ;;
   esac
 }

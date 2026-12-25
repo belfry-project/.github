@@ -72,6 +72,13 @@ jobs:
             echo "::error::Version ${VERSION} is not X.Y.Z or X.Y.Z-rc.N"
             exit 1
           fi
+          # A release is published from its tag (release event) or, when
+          # release.sh starts the run itself, from main. No other branch may
+          # publish version tags, even if its own workflow file calls this one.
+          if [ "${DRY_RUN}" != "true" ] && [ "${GITHUB_REF}" != "refs/tags/${VERSION}" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Release ${VERSION} can only be published from the tag ${VERSION} or from main, not from ${GITHUB_REF}"
+            exit 1
+          fi
 
       - name: Determine tags
         id: tags
@@ -94,9 +101,9 @@ jobs:
           echo "files=${name}-${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Publishing ${IMAGE} with: ${tags}"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -132,14 +139,14 @@ jobs:
       # Signed statement of which repository, commit and workflow built the image.
       # Verify with: gh attestation verify oci://<image>:<version> --repo <calling repo> --signer-repo belfry-project/.github
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.digest.outputs.digest }}
           push-to-registry: true
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
           image: ${{ env.IMAGE }}@${{ steps.digest.outputs.digest }}
           format: spdx-json
@@ -147,7 +154,7 @@ jobs:
           upload-artifact: false
 
       - name: Attest SBOM
-        uses: actions/attest-sbom@v4
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.digest.outputs.digest }}
@@ -155,9 +162,18 @@ jobs:
           push-to-registry: true
 
       - name: Install Trivy
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -sSL "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz" \
-            | sudo tar xz -C /usr/local/bin trivy
+          # The Trivy releases are immutable: gh checks the download against
+          # GitHub's signed record of the release assets and fails when the file is
+          # not part of the release. Nothing to update by hand with a new version.
+          dir=$(mktemp -d)
+          asset="trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+          gh release download "${TRIVY_VERSION}" -R aquasecurity/trivy -p "${asset}" -D "${dir}"
+          gh release verify-asset "${TRIVY_VERSION}" "${dir}/${asset}" -R aquasecurity/trivy
+          sudo tar xzf "${dir}/${asset}" -C /usr/local/bin trivy
+          rm -rf "${dir}"
           trivy --version
 
       - name: Scan the image with Trivy
@@ -204,7 +220,7 @@ jobs:
 
       - name: Keep the evidence as workflow artifacts (dry run)
         if: inputs.dry_run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.tags.outputs.name }}-release-evidence
           path: |

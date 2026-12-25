@@ -40,6 +40,16 @@
       "pinDigests": true
     },
     {
+      "description": "Our own reusable workflows and actions in belfry-project/.github are called at @main on purpose (a change takes effect in all repositories at once). Do not pin them; see .github/RELEASING.md",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "belfry-project/.github"
+      ],
+      "pinDigests": false
+    },
+    {
       "description": "Python versions in workflows are chosen deliberately to match the images; do not bump automatically",
       "matchManagers": [
         "github-actions"
@@ -60,6 +70,13 @@
       ],
       "pinDigests": true,
       "groupName": "Base OS images"
+    },
+    {
+      "description": "The Trivy version appears in several workflows and actions; update them in one pull request. The download is verified by 'gh release verify-asset', so no checksum has to change with it",
+      "matchDepNames": [
+        "aquasecurity/trivy"
+      ],
+      "groupName": "Trivy"
     }
   ],
   "customManagers": [
