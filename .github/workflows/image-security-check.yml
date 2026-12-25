@@ -42,14 +42,21 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Install Trivy
         run: |
-          curl -sSL "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz" \
-            | sudo tar xz -C /usr/local/bin trivy
+          # The Trivy releases are immutable: gh checks the download against
+          # GitHub's signed record of the release assets and fails when the file is
+          # not part of the release. Nothing to update by hand with a new version.
+          dir=$(mktemp -d)
+          asset="trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+          gh release download "${TRIVY_VERSION}" -R aquasecurity/trivy -p "${asset}" -D "${dir}"
+          gh release verify-asset "${TRIVY_VERSION}" "${dir}/${asset}" -R aquasecurity/trivy
+          sudo tar xzf "${dir}/${asset}" -C /usr/local/bin trivy
+          rm -rf "${dir}"
           trivy --version
 
       - name: Scan the images

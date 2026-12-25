@@ -166,6 +166,33 @@ poll running running running running running running running running running run
 [ "$rc" -eq 1 ]; check "gives up after RUN_TIMEOUT" $?
 grep -q 'run 7 is in_progress after' "$work/poll.err"; check "prints progress lines" $?
 
+# ---- verify_attested_asset: download an asset and check its attestation ---------
+mkdir -p "$work/vbin" "$work/vfx"
+cat > "$work/vbin/gh" <<'GH'
+#!/usr/bin/env bash
+# fake gh: "release download" writes the asset, "attestation verify" succeeds when FAKE_ATTEST=ok
+case "$1 $2" in
+  "release download")
+    for ((i = 1; i <= $#; i++)); do
+      case "${!i}" in -D) j=$((i + 1)); dir=${!j} ;; -p) j=$((i + 1)); pat=${!j} ;; esac
+    done
+    [ "${FAKE_DOWNLOAD:-ok}" = ok ] || exit 1
+    echo data > "$dir/$pat" ;;
+  "attestation verify") echo "$*" > "$FX/verify.args"; [ "${FAKE_ATTEST:-}" = ok ] ;;
+  *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
+esac
+GH
+chmod +x "$work/vbin/gh"
+vfx=$work/vfx
+out=$(PATH="$work/vbin:$PATH" FX="$vfx" FAKE_ATTEST=ok verify_attested_asset belfry-operator belfry-operator.yaml 2>&1)
+echo "$out" | grep -q 'belfry-operator.yaml has a valid build provenance attestation'; check "an attested asset is reported ok" $?
+grep -q -- '--repo belfry-project/belfry-operator --source-ref refs/tags/1.3.3' "$vfx/verify.args"; check "it is checked against the repository and the tag of the release" $?
+grep -q '/belfry-operator.yaml ' "$vfx/verify.args"; check "the downloaded file is the one verified" $?
+out=$(PATH="$work/vbin:$PATH" FX="$vfx" FAKE_ATTEST=no verify_attested_asset belfry-operator belfry-operator.yaml 2>&1)
+echo "$out" | grep -q 'FAIL.*belfry-operator.yaml has no valid attestation'; check "an asset without a valid attestation fails" $?
+out=$(PATH="$work/vbin:$PATH" FX="$vfx" FAKE_ATTEST=ok FAKE_DOWNLOAD=fail verify_attested_asset helm-charts belfry-operator-1.3.3.tgz 2>&1)
+echo "$out" | grep -q 'FAIL'; check "an asset that cannot be downloaded fails" $?
+
 # ---- sbom_diff.py ----------------------------------------------------------------
 python3 -I "$tests_dir/test_sbom_diff.py" > "$work/py.out" 2>&1; check "sbom_diff unit tests" $?
 [ -s "$work/py.out" ] && tail -3 "$work/py.out"
